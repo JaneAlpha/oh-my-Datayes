@@ -37,7 +37,7 @@
 
 ## 3. 硬性规则
 
-- **禁止编造数据**：不得用随机数、价格反推、其它字段替代来伪造需求字段。无法取得真实且可对齐的数据时，只写阻塞说明。
+- **本项目禁止任何合成/模拟数据**：不得用随机数、价格反推、其它字段替代、占位网格等方式生成数据；一旦发现模拟数据（`fixture_*`、合成 parquet、测试用假值等）必须立即清理。`data_interface.md` 中列出的每个字段都必须来自真实行情下载。无法取得真实数据时，只写阻塞说明，不得用模拟数据顶替。
 - **不得修改因子文件**：不碰 `pv/`、因子配置、因子评价/回测逻辑。
 - **不得泄露 token**：`data/.env` 只用于初始化 SDK，禁止 echo / print / 写入日志。
 - **口径一致**：换手率等比率字段注明是小数还是百分数；必要时在文档中写清。
@@ -50,11 +50,27 @@
 C:/Users/86189/anaconda3/envs/quantStrategy/python.exe
 ```
 
-优矿 SDK 用法可参考 `refference/` 中的 notebook。典型有界验证：
-```python
-import uqer, pandas as pd
-# token 从 data/.env 读取，禁止打印
-df = uqer.DataAPI.MktEqudGet(
-    ticker=['000001', '600000'], beginDate='20200102', endDate='20200110',
-    field=['ticker', 'tradeDate', 'turnoverRate', 'negMarketValue'], pandas='1')
-```
+优矿 SDK 用法可参考 `refference/` 中的 notebook。token 从 `data/.env` 读取，禁止打印。
+
+### 4.1 全市场真实行情下载配方（已实测）
+
+- `market/getMktEqud` 的**真实字段名**（只认这些，其它名字会被静默丢弃）：
+  `ticker, tradeDate, openPrice, highestPrice, lowestPrice, closePrice, turnoverVol, turnoverValue, turnoverRate, negMarketValue, secID, ...`
+- **按交易日批量取全市场**（`beginDate/endDate` 不传 ticker 会报参数错误，不能用）：
+  ```python
+  import uqer
+  # 1) 真实交易日历（上交所）
+  cal = uqer.DataAPI.TradeCalGet(exchangeCD='XSHG', beginDate='20191101',
+                                 endDate='20231231', isOpen='1',
+                                 field=['calendarDate', 'isOpen'], pandas='1')
+  days = list(cal.loc[cal['isOpen'] == 1, 'calendarDate'])
+  # 2) 每 ≤20 个交易日取一次全市场
+  f = ['ticker','tradeDate','openPrice','highestPrice','lowestPrice','closePrice',
+       'turnoverVol','turnoverRate','negMarketValue']
+  parts = []
+  for i in range(0, len(days), 20):
+      parts.append(uqer.DataAPI.MktEqudGet(tradeDate=days[i:i+20], field=f, pandas='1'))
+  df = pd.concat(parts, ignore_index=True)
+  ```
+- 落盘前统一列名：`openPrice→open, highestPrice→high, lowestPrice→low, closePrice→close, turnoverVol→volume, turnoverRate→turnover`，再加 `date=tradeDate`、`code=ticker`。
+- 必须校验：`(date, code)` 唯一、`close/open/high/low/volume/turnover` 非空覆盖率、日期范围与股票数，并写进 `res_*.md`。
