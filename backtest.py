@@ -300,31 +300,34 @@ def backtest_alpha(alpha_df, close_full, dates_full, codes_full, ngrp=10,
     return result
 
 
-def plot_backtest(bt, title="Backtest NAV (net)"):
-    """画分组净值曲线 + 多空净值曲线，返回 matplotlib Figure。"""
+def plot_backtest(bt, groups="all", title="Backtest NAV (net)"):
+    """画分组净值曲线（不画多空），返回 matplotlib Figure。
+
+    groups: "all" 画全部组；"3" 只画第 3 组。
+    """
     import matplotlib.pyplot as plt
 
-    fig, axes = plt.subplots(1, 2, figsize=(14, 6))
-    group_nav = (1.0 + bt["daily"]).cumprod()
+    daily = bt["daily"]
+    if groups in (None, "all"):
+        cols = list(daily.columns)
+        panel_title = "Groups NAV (net)"
+    else:
+        cols = [f"G{int(groups)}"]
+        panel_title = f"G{int(groups)} NAV (net)"
+
+    group_nav = (1.0 + daily[cols]).cumprod()
+    fig, ax = plt.subplots(figsize=(10, 6))
     for c in group_nav.columns:
-        axes[0].plot(group_nav.index, group_nav[c], lw=1, label=c)
+        ax.plot(group_nav.index, group_nav[c], lw=1.3, label=c)
     if "benchmark" in bt:
         bm = bt["benchmark"]
-        axes[0].plot(group_nav.index, bm["daily"]["bench_nav"],
-                     color="black", lw=1.6, ls="--", label=f"BENCH {bm['name']}")
-    axes[0].set_title("10 Groups NAV (net)")
-    axes[0].set_xlabel("date")
-    axes[0].set_ylabel("nav")
-    axes[0].grid(alpha=0.3)
-    axes[0].legend(ncol=2, fontsize=8)
-
-    ls_daily = bt["long_short"]["daily"]
-    axes[1].plot(ls_daily.index, ls_daily["nav"], color="crimson", lw=1.2, label="long-short")
-    axes[1].set_title("Long-Short NAV (net)")
-    axes[1].set_xlabel("date")
-    axes[1].set_ylabel("nav")
-    axes[1].grid(alpha=0.3)
-    axes[1].legend(fontsize=9)
+        ax.plot(group_nav.index, bm["daily"]["bench_nav"],
+                color="black", lw=1.6, ls="--", label=f"BENCH {bm['name']}")
+    ax.set_title(panel_title)
+    ax.set_xlabel("date")
+    ax.set_ylabel("nav")
+    ax.grid(alpha=0.3)
+    ax.legend(ncol=2, fontsize=8)
 
     fig.suptitle(title)
     fig.tight_layout()
@@ -335,15 +338,15 @@ USAGE = """用法: python backtest.py --<因子名> [选项]
 
 示例:
   python backtest.py --intern_factor
-  python backtest.py --factor intern_factor --group 3
+  python backtest.py --factor intern_factor
   python backtest.py intern_factor --no-plot
+运行后会在终端列出各组指标，输入组号即可回测并画出该组净值（不画多空）。
 
 因子名必填，对应文件 alpha/<因子名>.h5。
 选项:
   --factor NAME     因子名（等价写法 --NAME）
   --alpha PATH      覆盖 alpha 文件路径（默认 alpha/<因子名>.h5，相对当前目录）
-  --group all|1..N|ls   默认 all
-  --ngrp N          分组数，默认 10
+  --ngrp N          分组数，默认 10（运行后在终端选择要回测的组）
   --buy-lag N       默认 1（di+1 成交，赚 di+1->di+2）
   --commission X    单位换手成本，默认 0.0005
   --benchmark CODE  基准指数代码，默认 000300（沪深300）
@@ -357,11 +360,11 @@ USAGE = """用法: python backtest.py --<因子名> [选项]
 def _parse_cli(argv):
     import os
 
-    opts = {"factor": None, "alpha": None, "group": "all", "ngrp": 10,
+    opts = {"factor": None, "alpha": None, "ngrp": 10,
             "buy_lag": 1, "commission": 0.0005, "benchmark": "000300",
             "no_benchmark": False, "no_plot": False}
     need_value = {"--factor": ("factor", str), "--alpha": ("alpha", str),
-                  "--group": ("group", str), "--ngrp": ("ngrp", int),
+                  "--ngrp": ("ngrp", int),
                   "--buy-lag": ("buy_lag", int), "--commission": ("commission", float),
                   "--benchmark": ("benchmark", str)}
     i = 0
@@ -382,6 +385,11 @@ def _parse_cli(argv):
         elif a == "--no-benchmark":
             opts["no_benchmark"] = True
             i += 1
+        elif a == "--group":
+            raise SystemExit(
+                "组选择已改为交互式：直接运行 python backtest.py --<因子>，"
+                "再在终端输入组号，不需要 --group。"
+            )
         elif a.startswith("--") and len(a) > 2:
             # 简写：--intern_factor 等价于 --factor intern_factor
             opts["factor"] = a[2:]
@@ -398,6 +406,39 @@ def _parse_cli(argv):
         # 默认在 alpha/ 下找因子文件（相对当前运行目录）
         opts["alpha"] = os.path.join("alpha", f"{opts['factor']}.h5")
     return opts
+
+
+def _print_group_menu(summary):
+    """打印可选分组及其关键指标，供交互选择。"""
+    print("可选分组（net）：")
+    for g, row in summary.iterrows():
+        parts = [f"G{int(g)}"]
+        if "annual_return" in row:
+            parts.append(f"年化={row['annual_return']:.2%}")
+        if "sharpe" in row:
+            parts.append(f"Sharpe={row['sharpe']:.2f}")
+        if "excess_mean_annual" in row:
+            parts.append(f"超额={row['excess_mean_annual']:.2%}")
+        print("  " + "  ".join(parts))
+
+
+def _prompt_group(summary):
+    """在终端让用户选择要回测的组，返回 "1".."N" 字符串。"""
+    ngrp = len(summary)
+    _print_group_menu(summary)
+    while True:
+        try:
+            raw = input(
+                f"请选择要回测的组 [1-{ngrp}]（回车=最高组 {ngrp}）: "
+            ).strip().lower()
+        except EOFError:
+            print(f"\n[非交互环境] 默认选择第 {ngrp} 组")
+            return str(ngrp)
+        if raw == "":
+            return str(ngrp)
+        if raw.isdigit() and 1 <= int(raw) <= ngrp:
+            return raw
+        print(f"输入无效，请输入 1-{ngrp} 之间的整数")
 
 
 def main():
@@ -445,20 +486,12 @@ def main():
 
     print(f"factor={args['factor']}  alpha={args['alpha']}  days={len(alpha_df)}  "
           f"buy_lag={args['buy_lag']}  commission={args['commission']}")
-    if args["group"] == "ls":
-        print("=== 多空 ===")
-        for k, v in bt["long_short"]["metrics"].items():
-            print(f"  {k:14s} {v}")
-    elif args["group"] == "all":
-        print("=== 分组回测（net）===")
-        print(bt["summary"].round(4).to_string())
-        print("=== 多空 ===")
-        for k, v in bt["long_short"]["metrics"].items():
-            print(f"  {k:14s} {v}")
-    else:
-        g = int(args["group"])
-        print(f"=== 第 {g} 组（net）===")
-        print(bt["summary"].loc[g].round(4).to_string())
+
+    # 运行后在终端交互选择要回测（查看/画图）的组，不依赖命令行参数
+    choice = _prompt_group(bt["summary"])
+    g = int(choice)
+    print(f"=== 第 {g} 组（net）===")
+    print(bt["summary"].loc[g].round(4).to_string())
 
     if "benchmark" in bt:
         bm = bt["benchmark"]
@@ -468,7 +501,7 @@ def main():
               f"最大回撤={m['max_drawdown']:.2%}  Sharpe={m['sharpe']:.2f}")
 
     if not args["no_plot"]:
-        plot_backtest(bt, title=args["factor"])
+        plot_backtest(bt, groups=choice, title=args["factor"])
         plt.show()
 
 

@@ -164,12 +164,14 @@ python run.py my_conf.xml    # 指定配置
 ### 5. 运行：分组回测（手动）
 
 ```bash
-python backtest.py --intern_factor          # 读 alpha/intern_factor.h5 并回测 + 画图
-python backtest.py --intern_factor --no-plot # 只出指标不画图
+python backtest.py --intern_factor          # 运行后在终端选择要回测的组
+python backtest.py --intern_factor --no-plot # 只出指标不画图（仍会提示选择组）
 ```
 
 - 读取 `alpha/<name>.h5`，对齐个股收益后做分组回测（默认 10 组）。
-- 默认以 `000300`（沪深300）为基准，输出分组净值、换手、费用等指标，并绘制净值曲线。
+- 运行后终端列出 `G1..G10` 的年化 / Sharpe / 超额，**输入组号**即可回测该组。
+- 只绘制所选组的净值曲线（叠加基准），**不画多空**。
+- 默认以 `000300`（沪深300）为基准，输出所选组的换手、费用与超额等指标。
 - 基准与超额指标：每组给出 `excess_mean_annual`（年化超额收益）、`tracking_error`（跟踪误差）、
   `information_ratio`（信息比率）、`beta`、`alpha_annual`、`excess_annual_return`，以及基准自身的
   年化/波动/最大回撤/Sharpe。
