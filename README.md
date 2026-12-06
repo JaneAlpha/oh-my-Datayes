@@ -26,6 +26,7 @@ alpha/
 ├─ config.md               # config.xml 字段说明
 ├─ DATA_WORKFLOW.md        # 数据维护角色：文件级工作流
 ├─ FACTOR_WORKFLOW.md      # 因子研究角色：文件级工作流
+├─ GIT_BRANCH_GUIDE.md     # 分支职责、切换与文件级同步常用命令
 ├─ data_api_catalog.py     # 生成账号数据接口目录（api -> 表 -> 字段）
 ├─ data_interface.md       # BaseData 当前可用字段说明
 ├─ data/
