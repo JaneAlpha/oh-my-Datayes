@@ -10,3 +10,6 @@ data/.env
 data/*.parquet
 data/account_permissions.json
 alpha/*.h5
+
+# 智能体跨分支的请求/响应信箱（故意不随分支切换）
+requests/
