@@ -1,0 +1,12 @@
+__pycache__/
+*.pyc
+*.pyo
+*.log
+.idea/
+.vscode/
+
+# 本地数据与密钥（体积大/敏感，不入库）
+data/.env
+data/*.parquet
+data/account_permissions.json
+alpha/*.h5
