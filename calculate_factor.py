@@ -76,12 +76,15 @@ def _uqer():
 def clean_alpha(alpha, codes=None, dates=None, *,
                 winsorize=True, neutralize=False, standardize=True,
                 win_type="NormDistDraw", n_draw=5, pvalue=0.05,
-                industry_type="SW1", exclude_style_list=None):
+                industry_type="SW1", exclude_style_list=None,
+                progress=False):
     """因子清洗流水线（按日截面）：掩码 -> uqer 去极值 -> uqer 中性化 -> uqer 标准化。
 
     codes: (n,) 股票代码（ticker 或 secID），作为 uqer 处理函数的 index。
     dates: (t,) 交易日；neutralize 用 dates[di-1]（信息截止日）作基准日。
     neutralize=True 需联网、真实代码、账户具备通联风险模型权限，默认关闭。
+    progress=True: 每条截面清洗（标准化）完成后立即打印“日期 + 该日清洗后向量”，
+                   使逐行输出发生在标准化之后，而不是先把原始因子打印完再卡在清洗。
     """
     alpha = _to_matrix(alpha)
     alpha = _mask_invalid(alpha)
@@ -95,38 +98,42 @@ def clean_alpha(alpha, codes=None, dates=None, *,
         row = alpha[i]
         valid = np.isfinite(row)
         # uqer 的 winsorize/standardize 要求截面长度 > 1，只有 1 个有效值时不处理
-        if valid.sum() < 2:
-            continue
+        if valid.sum() >= 2:
+            idx = codes[valid]
 
-        idx = codes[valid]
+            # 1) 去极值：交给 uqer（NormDistDraw / QuantileDraw）
+            if winsorize:
+                s = pd.Series(row[valid], index=idx)
+                s = uq.winsorize(s, win_type=win_type, n_draw=n_draw, pvalue=pvalue)
+                row = row.copy()
+                row[valid] = s.reindex(idx).values
+            else:
+                row = row.copy()
 
-        # 1) 去极值：交给 uqer（NormDistDraw / QuantileDraw）
-        if winsorize:
+            # 缺失值保持 NaN：后续只在有效值构成的截面上处理
             s = pd.Series(row[valid], index=idx)
-            s = uq.winsorize(s, win_type=win_type, n_draw=n_draw, pvalue=pvalue)
-            row = row.copy()
-            row[valid] = s.reindex(idx).values
-        else:
-            row = row.copy()
 
-        # 缺失值保持 NaN：后续只在有效值构成的截面上处理
-        s = pd.Series(row[valid], index=idx)
+            # 2) 中性化：交给 uqer（通联风险模型 + 行业），要求 >= 11 只
+            if neutralize and valid.sum() >= 11:
+                if dates is None:
+                    raise ValueError("neutralize=True 需要传入 dates")
+                day = pd.Timestamp(dates[max(i - 1, 0)]).strftime("%Y%m%d")
+                s = uq.neutralize(s, day, industry_type=industry_type,
+                                  exclude_style_list=exclude_style_list or [])
 
-        # 2) 中性化：交给 uqer（通联风险模型 + 行业），要求 >= 11 只
-        if neutralize and valid.sum() >= 11:
-            if dates is None:
-                raise ValueError("neutralize=True 需要传入 dates")
-            day = pd.Timestamp(dates[max(i - 1, 0)]).strftime("%Y%m%d")
-            s = uq.neutralize(s, day, industry_type=industry_type,
-                              exclude_style_list=exclude_style_list or [])
+            # 3) 标准化：交给 uqer
+            if standardize:
+                s = uq.standardize(s)
 
-        # 3) 标准化：交给 uqer
-        if standardize:
-            s = uq.standardize(s)
+            result = row.copy()
+            result[valid] = np.asarray(s.reindex(idx))
+            out[i] = result
 
-        result = row.copy()
-        result[valid] = np.asarray(s.reindex(idx))
-        out[i] = result
+        # 该日截面清洗（含标准化）完成后再逐行输出，避免“先打印原始值、后卡在清洗”
+        if progress:
+            label = (pd.Timestamp(dates[i]).strftime("%Y-%m-%d")
+                     if dates is not None else str(i))
+            print(label, out[i], flush=True)
     return out
 
 # ---------------------------------------------------------------------------
@@ -396,27 +403,30 @@ def run_backtest(config):
 
     start = np.searchsorted(factor.dates, np.datetime64(config["start_date"]))
     end = np.searchsorted(factor.dates, np.datetime64(config["end_date"]), side="right") - 1
-    print("逐日因子向量（1×n，边算边输出）:", flush=True)
-    with np.printoptions(linewidth=200):
-        for di in range(start, end + 1):
-            factor.gen_alpha(di)
-            print(np.datetime_as_string(factor.dates[di], unit="D"),
-                  factor.alpha_matrix[di], flush=True)
-
     # 只对配置的 [start_date, end_date] 区间清洗、评价、落盘，
     # 避免把区间外的空占位行混进 IC/逐年/覆盖率。
     window = slice(start, end + 1)
     cc = config.get("clean", {})
-    alpha = clean_alpha(
-        factor.alpha_matrix[window], factor.codes, factor.dates[window],
-        winsorize=cc.get("winsorize", True),
-        neutralize=cc.get("neutralize", False),
-        standardize=cc.get("standardize", True),
-        win_type=cc.get("win_type", "NormDistDraw"),
-        n_draw=cc.get("n_draw", 5),
-        pvalue=cc.get("pvalue", 0.05),
-        industry_type=cc.get("industry_type", "SW1"),
-    )
+
+    # 1) 先逐日生成因子向量（不在这里打印，避免“先打印原始值、后卡在清洗”）。
+    for di in range(start, end + 1):
+        factor.gen_alpha(di)
+
+    # 2) 清洗（去极值/中性化/标准化，逐日截面）。会先触发 uqer 登录；
+    #    每条截面清洗（标准化）完成后立即打印该日结果，逐行输出即发生在标准化之后。
+    print("逐日因子向量（清洗后 1×n，逐日输出）:", flush=True)
+    with np.printoptions(linewidth=200):
+        alpha = clean_alpha(
+            factor.alpha_matrix[window], factor.codes, factor.dates[window],
+            winsorize=cc.get("winsorize", True),
+            neutralize=cc.get("neutralize", False),
+            standardize=cc.get("standardize", True),
+            win_type=cc.get("win_type", "NormDistDraw"),
+            n_draw=cc.get("n_draw", 5),
+            pvalue=cc.get("pvalue", 0.05),
+            industry_type=cc.get("industry_type", "SW1"),
+            progress=True,
+        )
     evaluate_factor(alpha, factor.close[window], factor.dates[window])
     save_alpha(alpha, factor.dates[window], factor.codes,
                name=config["factor_module"].split(".")[-1])
