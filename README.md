@@ -8,6 +8,10 @@
 
 两条线的边界是 `BaseData`：数据维护负责“往里放数据”，因子研究负责“从里取数据”。
 
+**数据真实性硬规则**：本项目不允许任何合成/模拟数据。`data_interface.md` 中的每个字段都必须来自真实行情下载。当前本地行情来自优矿 `market/getMktEqud` 的真实 A 股数据。
+
+**角色工作流**：[DATA_WORKFLOW.md](DATA_WORKFLOW.md)（数据维护）、[FACTOR_WORKFLOW.md](FACTOR_WORKFLOW.md)（因子研究）。实验期间可用不同 git 分支隔离角色可见文件。
+
 ---
 
 ## 目录结构
@@ -20,10 +24,12 @@ alpha/
 ├─ run.py                  # 入口：读 config.xml 后调用 run_backtest
 ├─ config.xml              # 回测区间 / 因子模块 / 清洗配置
 ├─ config.md               # config.xml 字段说明
+├─ DATA_WORKFLOW.md        # 数据维护角色：文件级工作流
+├─ FACTOR_WORKFLOW.md      # 因子研究角色：文件级工作流
 ├─ data_api_catalog.py     # 生成账号数据接口目录（api -> 表 -> 字段）
 ├─ data_interface.md       # BaseData 当前可用字段说明
 ├─ data/
-│  ├─ market_getMktEqud.parquet   # 接口 market / 表 getMktEqud 的本地数据
+│  ├─ market_getMktEqud.parquet   # 真实 A 股日行情（uqer market/getMktEqud）
 │  ├─ api_catalog.json            # 接口目录（由 data_api_catalog.py 生成）
 │  ├─ account_permissions.json    # 账号权限表
 │  └─ .env                        # uqer token（切勿提交）
@@ -50,6 +56,8 @@ data/<接口>_<数据表>.parquet
 - 当前示例：接口 `market` 的 `getMktEqud` 表 → `data/market_getMktEqud.parquet`。
 - 命名必须能反查来源：看文件名就知道是哪个接口、哪张表，再去
   `data/api_catalog.json` 查字段。
+
+当前 `data/market_getMktEqud.parquet` 为**真实行情**：优矿 `market/getMktEqud`，全部 A 股（XSHG+XSHE），2019-11-01 ~ 2023-12-29，共 1013 个交易日、5224 只股票；字段 `open/high/low/close/volume/turnover/market_value`。
 
 ### 2. 文件格式
 
@@ -162,6 +170,21 @@ python backtest.py --intern_factor --no-plot # 只出指标不画图
 - `alpha[di]` 只使用 `di` 及之前的信息，不允许未来函数。
 - 评价收益：`ret[di] = close[di] / close[di-1] - 1`。
 - 回测买入滞后 `buy_lag = 1`：`di` 日信号在 `di+1` 建仓，赚取之后一段收益。
+
+---
+
+## 三、角色与分支隔离
+
+为验证“数据与研究解耦”，可把两类角色放在不同分支，只保留各自需要的文件：
+
+| 角色 | 只读 | 只写 | 可执行 |
+| --- | --- | --- | --- |
+| 因子研究 | `data_interface.md`、`FACTOR_WORKFLOW.md` | `pv/<因子>.py`、`config_<因子>.xml`、`requests/req_*.md` | `run.pyc`、`backtest.pyc` |
+| 数据维护 | `requests/req_*.md`、`data_interface.md`、`base_data.py`、`data/`、`data_api_catalog.py`、`api_catalog.json`、`account_permissions.json`、`refference/` | `base_data.py`、`data/`、`data_interface.md`、`requests/res_*.md` | `data_api_catalog.py` |
+
+- 分支上可把因子研究不需要的源码编译为 `.pyc` 并移除 `.py`，实现“能运行但读不到源码”。
+- 请求/回执通过 `requests/`（故意不随分支切换）传递。
+- 结构问题在 `main` 调整；实验永远在新分支进行。
 
 ---
 
