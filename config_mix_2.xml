@@ -1,0 +1,19 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<config>
+    <backtest>
+        <start_date>2020-01-01</start_date>
+        <end_date>2023-12-31</end_date>
+    </backtest>
+    <factor>
+        <module>pv.mix_2</module>
+    </factor>
+    <clean>
+        <winsorize>1</winsorize>
+        <neutralize>0</neutralize>
+        <standardize>1</standardize>
+        <win_type>NormDistDraw</win_type>
+        <n_draw>5</n_draw>
+        <pvalue>0.05</pvalue>
+        <industry_type>SW1</industry_type>
+    </clean>
+</config>
