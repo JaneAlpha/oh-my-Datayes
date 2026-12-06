@@ -77,6 +77,12 @@ class Factor(BaseData):
 C:/Users/86189/anaconda3/envs/quantStrategy/python.exe run.pyc config_<因子名>.xml
 ```
 
+> `run.pyc` 会逐日打印因子向量，输出很长。建议重定向到日志，再看末尾的评价结果：
+> ```bash
+> C:/Users/86189/anaconda3/envs/quantStrategy/python.exe run.pyc config_<因子名>.xml > run_<因子名>.log 2>&1
+> tail -n 60 run_<因子名>.log
+> ```
+
 分组回测（不出图）：
 ```bash
 C:/Users/86189/anaconda3/envs/quantStrategy/python.exe backtest.pyc --<因子名> --no-plot
