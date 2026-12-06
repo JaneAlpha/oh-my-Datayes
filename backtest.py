@@ -83,6 +83,61 @@ def forward_return(close, buy_lag=1):
     return out
 
 
+def _forward_return_1d(close, buy_lag=1):
+    """一维价格序列的前瞻收益，口径与 forward_return 完全一致（供基准使用）。"""
+    close = np.asarray(close, dtype=float)
+    t = close.shape[0]
+    out = np.full(t, np.nan)
+    if buy_lag + 1 < t:
+        with np.errstate(divide="ignore", invalid="ignore"):
+            out[: t - buy_lag - 1] = close[buy_lag + 1:] / close[buy_lag: t - 1] - 1
+    out[~np.isfinite(out)] = np.nan
+    return out
+
+
+def _perf(ret):
+    """单条日收益序列的绩效指标（与 run 的绩效口径一致）。"""
+    ret = np.asarray(ret, dtype=float)
+    ret = ret[np.isfinite(ret)]
+    n = ret.size
+    if n == 0:
+        return dict(total_return=np.nan, annual_return=np.nan, annual_vol=np.nan,
+                    sharpe=np.nan, max_drawdown=np.nan, days=0)
+    nav = np.cumprod(1.0 + ret)
+    peak = np.maximum.accumulate(nav)
+    dd = nav / peak - 1.0
+    std = np.std(ret, ddof=1) if n > 1 else np.nan
+    return dict(
+        total_return=float(nav[-1] - 1.0),
+        annual_return=float(nav[-1] ** (252.0 / n) - 1.0) if nav[-1] > 0 else np.nan,
+        annual_vol=float(std * np.sqrt(252)) if np.isfinite(std) else np.nan,
+        sharpe=float(np.mean(ret) / std * np.sqrt(252)) if std and std > 0 else np.nan,
+        max_drawdown=float(dd.min()),
+        days=int(n),
+    )
+
+
+def _relative_metrics(group_ret, bench_ret):
+    """分组收益相对基准的超额 / 跟踪误差 / 信息比率 / beta / alpha（日频，年化）。"""
+    m = np.isfinite(group_ret) & np.isfinite(bench_ret)
+    if m.sum() < 2:
+        return dict(excess_mean_annual=np.nan, tracking_error=np.nan,
+                    information_ratio=np.nan, beta=np.nan, alpha_annual=np.nan)
+    g, b = group_ret[m], bench_ret[m]
+    ex = g - b
+    mu, sd = ex.mean(), ex.std(ddof=1)
+    vb = b.var(ddof=1)
+    beta = float(np.cov(g, b, ddof=1)[0, 1] / vb) if vb > 0 else np.nan
+    alpha_daily = mu - beta * b.mean() if np.isfinite(beta) else np.nan
+    return dict(
+        excess_mean_annual=float(mu * 252),
+        tracking_error=float(sd * np.sqrt(252)) if sd > 0 else np.nan,
+        information_ratio=float(mu / sd * np.sqrt(252)) if sd > 0 else np.nan,
+        beta=beta,
+        alpha_annual=float(alpha_daily * 252) if np.isfinite(alpha_daily) else np.nan,
+    )
+
+
 def run(signal, ret, dates=None, universe=None, commission=0.0):
     """核心回测：截面等权，返回逐日表现和指标。
 
@@ -185,31 +240,64 @@ def _align_alpha(alpha_df, close_full, dates_full, codes_full):
 
 
 def backtest_alpha(alpha_df, close_full, dates_full, codes_full, ngrp=10,
-                   buy_lag=1, universe=None, commission=0.0):
+                   buy_lag=1, universe=None, commission=0.0,
+                   bench_close=None, benchmark=None):
     """手工回测：读入 alpha 宽表 + 全行情，在 alpha 的日期区间上跑 1..ngrp 组及多空。
 
     收益用全样本 close 计算前瞻收益后再按 alpha 日期取行，
     保证区间最后几天也能拿到持有期收益。
+
+    bench_close: 与 dates_full 等长的基准指数收盘价（1D），给定时加入基准与
+        超额指标（超额收益、跟踪误差、信息比率、beta、alpha）。
+    benchmark: 基准名称/代码，仅用于输出展示。
     """
     alpha, idx = _align_alpha(alpha_df, close_full, dates_full, codes_full)
     ret = forward_return(close_full, buy_lag=buy_lag)[idx]
     dates = alpha_df.index
 
+    bench_ret = None
+    if bench_close is not None:
+        bench_ret = _forward_return_1d(bench_close, buy_lag=buy_lag)[idx]
+
     rows, daily = [], {}
     for g in range(1, ngrp + 1):
         signal = group_signal(alpha, g, ngrp=ngrp, universe=universe)
         res = run(signal, ret, dates, universe=universe, commission=commission)
-        rows.append(dict(res["metrics"], group=g))
+        row = dict(res["metrics"], group=g)
+        if bench_ret is not None:
+            row.update(_relative_metrics(res["daily"]["net_ret"].values, bench_ret))
+        rows.append(row)
         daily[f"G{g}"] = res["daily"]["net_ret"]
 
     ls_res = run(long_short_signal(alpha, ngrp=ngrp, universe=universe),
                  ret, dates, universe=universe, commission=commission)
 
-    return {
+    result = {
         "summary": pd.DataFrame(rows).set_index("group"),
         "daily": pd.DataFrame(daily, index=dates),
         "long_short": ls_res,
     }
+
+    if bench_ret is not None:
+        bench_perf = _perf(bench_ret)
+        bench_nav = (1.0 + np.nan_to_num(bench_ret)).cumprod()
+        # 各组的“相对基准年化超额”= 组合年化 - 基准年化（复利口径）
+        result["summary"]["excess_annual_return"] = (
+            result["summary"]["annual_return"] - bench_perf["annual_return"]
+        )
+        result["summary"]["bench_annual_return"] = bench_perf["annual_return"]
+        result["benchmark"] = {
+            "name": benchmark or "",
+            "metrics": bench_perf,
+            "daily": pd.DataFrame({"bench_ret": bench_ret, "bench_nav": bench_nav},
+                                  index=dates),
+        }
+        # 多空组合通常市场中性，基准只作参考：附在 long_short.daily 里
+        ls_daily = ls_res["daily"]
+        ls_daily["bench_ret"] = bench_ret
+        ls_daily["excess_ret"] = ls_daily["net_ret"] - bench_ret
+
+    return result
 
 
 def plot_backtest(bt, title="Backtest NAV (net)"):
@@ -220,6 +308,10 @@ def plot_backtest(bt, title="Backtest NAV (net)"):
     group_nav = (1.0 + bt["daily"]).cumprod()
     for c in group_nav.columns:
         axes[0].plot(group_nav.index, group_nav[c], lw=1, label=c)
+    if "benchmark" in bt:
+        bm = bt["benchmark"]
+        axes[0].plot(group_nav.index, bm["daily"]["bench_nav"],
+                     color="black", lw=1.6, ls="--", label=f"BENCH {bm['name']}")
     axes[0].set_title("10 Groups NAV (net)")
     axes[0].set_xlabel("date")
     axes[0].set_ylabel("nav")
@@ -254,6 +346,10 @@ USAGE = """用法: python backtest.py --<因子名> [选项]
   --ngrp N          分组数，默认 10
   --buy-lag N       默认 1（di+1 成交，赚 di+1->di+2）
   --commission X    单位换手成本，默认 0.0005
+  --benchmark CODE  基准指数代码，默认 000300（沪深300）
+                    可选 000905 中证500 / 000852 中证1000 / 000985 中证全指
+                    000001 上证综指 / 000016 上证50 / 399006 创业板指 / 399001 深证成指
+  --no-benchmark    不做基准/超额对比
   --no-plot         不弹图
 """
 
@@ -262,10 +358,12 @@ def _parse_cli(argv):
     import os
 
     opts = {"factor": None, "alpha": None, "group": "all", "ngrp": 10,
-            "buy_lag": 1, "commission": 0.0005, "no_plot": False}
+            "buy_lag": 1, "commission": 0.0005, "benchmark": "000300",
+            "no_benchmark": False, "no_plot": False}
     need_value = {"--factor": ("factor", str), "--alpha": ("alpha", str),
                   "--group": ("group", str), "--ngrp": ("ngrp", int),
-                  "--buy-lag": ("buy_lag", int), "--commission": ("commission", float)}
+                  "--buy-lag": ("buy_lag", int), "--commission": ("commission", float),
+                  "--benchmark": ("benchmark", str)}
     i = 0
     while i < len(argv):
         a = argv[i]
@@ -280,6 +378,9 @@ def _parse_cli(argv):
             i += 2
         elif a == "--no-plot":
             opts["no_plot"] = True
+            i += 1
+        elif a == "--no-benchmark":
+            opts["no_benchmark"] = True
             i += 1
         elif a.startswith("--") and len(a) > 2:
             # 简写：--intern_factor 等价于 --factor intern_factor
@@ -323,9 +424,24 @@ def main():
     bd = BaseData()
     close_full = bd.get_daily_data("close")
 
+    bench_close = None
+    bench_name = None
+    if not args["no_benchmark"]:
+        index_close = bd.get_index_data("close")
+        code = str(args["benchmark"])
+        if code not in index_close.columns:
+            raise SystemExit(
+                f"未知基准指数: {code}\n可选: "
+                + ", ".join(map(str, index_close.columns))
+            )
+        # 对齐到股票交易日历，保证基准与个股收益在同一交易日网格上
+        bench_close = index_close[code].reindex(pd.DatetimeIndex(bd.dates)).values
+        bench_name = code
+
     bt = backtest_alpha(alpha_df, close_full, bd.dates, bd.codes,
                         ngrp=args["ngrp"], buy_lag=args["buy_lag"],
-                        commission=args["commission"])
+                        commission=args["commission"],
+                        bench_close=bench_close, benchmark=bench_name)
 
     print(f"factor={args['factor']}  alpha={args['alpha']}  days={len(alpha_df)}  "
           f"buy_lag={args['buy_lag']}  commission={args['commission']}")
@@ -343,6 +459,13 @@ def main():
         g = int(args["group"])
         print(f"=== 第 {g} 组（net）===")
         print(bt["summary"].loc[g].round(4).to_string())
+
+    if "benchmark" in bt:
+        bm = bt["benchmark"]
+        m = bm["metrics"]
+        print(f"=== 基准 {bm['name']} ===")
+        print(f"  年化={m['annual_return']:.2%}  波动={m['annual_vol']:.2%}  "
+              f"最大回撤={m['max_drawdown']:.2%}  Sharpe={m['sharpe']:.2f}")
 
     if not args["no_plot"]:
         plot_backtest(bt, title=args["factor"])

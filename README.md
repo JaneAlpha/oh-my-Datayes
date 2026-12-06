@@ -31,6 +31,7 @@ alpha/
 ├─ data_interface.md       # BaseData 当前可用字段说明
 ├─ data/
 │  ├─ market_getMktEqud.parquet   # 真实 A 股日行情（uqer market/getMktEqud）
+│  ├─ market_getMktIdxd.parquet   # 真实指数日行情（uqer market/getMktIdxd，回测基准）
 │  ├─ api_catalog.json            # 接口目录（由 data_api_catalog.py 生成）
 │  ├─ account_permissions.json    # 账号权限表
 │  └─ .env                        # uqer token（切勿提交）
@@ -60,6 +61,8 @@ data/<接口>_<数据表>.parquet
 
 当前 `data/market_getMktEqud.parquet` 为**真实行情**：优矿 `market/getMktEqud`，全部 A 股（XSHG+XSHE），2019-11-01 ~ 2023-12-29，共 1013 个交易日、5224 只股票；字段 `open/high/low/close/volume/turnover/market_value`。
 
+`data/market_getMktIdxd.parquet` 为**真实指数行情**：优矿 `market/getMktIdxd`，8 个基准指数（`000300` 沪深300、`000905` 中证500、`000852` 中证1000、`000985` 中证全指、`000001` 上证综指、`000016` 上证50、`399006` 创业板指、`399001` 深证成指），同样覆盖 2019-11-01 ~ 2023-12-29 共 1013 个交易日；字段 `open/high/low/close/pre_close/volume/turnover_value/pct_chg`，供回测做基准与超额对比。
+
 ### 2. 文件格式
 
 所有 parquet 统一为**长表**：
@@ -76,8 +79,10 @@ data/<接口>_<数据表>.parquet
 - **文件路径写在方法内部**，不在模块级共享常量。
 - 方法返回 `(t, n)` 矩阵（`t` 个交易日 × `n` 只股票），并同步设置
   `self.dates`、`self.codes`。
-- 当前提供 `get_daily_data(name)`；可用字段见
-  [data_interface.md](data_interface.md)。
+- 当前提供 `get_daily_data(name)`（个股）与 `get_index_data(name)`（指数基准）；
+  可用字段见 [data_interface.md](data_interface.md)。
+- `get_index_data` 返回 `DataFrame`（index=日期，columns=指数代码），只更新
+  `self.index_dates/index_codes`，不覆盖个股面板的 `self.dates/codes`。
 
 ### 4. 新增一份数据的步骤
 
@@ -164,7 +169,11 @@ python backtest.py --intern_factor --no-plot # 只出指标不画图
 ```
 
 - 读取 `alpha/<name>.h5`，对齐个股收益后做分组回测（默认 10 组）。
-- 输出分组净值、IC、换手、费用等指标，并绘制净值曲线。
+- 默认以 `000300`（沪深300）为基准，输出分组净值、换手、费用等指标，并绘制净值曲线。
+- 基准与超额指标：每组给出 `excess_mean_annual`（年化超额收益）、`tracking_error`（跟踪误差）、
+  `information_ratio`（信息比率）、`beta`、`alpha_annual`、`excess_annual_return`，以及基准自身的
+  年化/波动/最大回撤/Sharpe。
+- 换基准或关掉：`--benchmark 000905`（中证500）、`--no-benchmark`。
 
 ### 6. 日期约定
 

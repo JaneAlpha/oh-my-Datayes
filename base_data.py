@@ -23,6 +23,9 @@ class BaseData:
         # 交易日历 shape=(t,)、股票代码 shape=(n,)，与最近一次取数矩阵的行列对齐
         self.dates = None
         self.codes = None
+        # 指数面板的日期与代码，与股票面板分开保存，互不覆盖
+        self.index_dates = None
+        self.index_codes = None
 
     def _matrix(self, path, name):
         if path not in BaseData._cache:
@@ -45,3 +48,29 @@ class BaseData:
             "market_getMktEqud.parquet",
         )
         return self._matrix(path, name)
+
+    def get_index_data(self, name):
+        """指数行情（回测基准用），返回 DataFrame：index=日期, columns=指数代码。
+
+        接口 market / 数据表 getMktIdxd -> data/market_getMktIdxd.parquet
+        真实来源：优矿 market/getMktIdxd（沪深300/中证500/中证1000/中证全指/
+        上证综指/上证50/创业板指/深证成指），2019-11-01 ~ 2023-12-29。
+        可用字段：open/high/low/close/pre_close/volume/turnover_value/pct_chg。
+
+        与 ``get_daily_data`` 不同，本方法返回 DataFrame，且只更新
+        ``self.index_dates`` / ``self.index_codes``，不覆盖股票面板的
+        ``self.dates`` / ``self.codes``。
+        """
+        path = os.path.join(
+            os.path.dirname(os.path.abspath(__file__)),
+            "data",
+            "market_getMktIdxd.parquet",
+        )
+        if path not in BaseData._cache:
+            BaseData._cache[path] = pd.read_parquet(path)
+        matrix = BaseData._cache[path].pivot(
+            index="date", columns="code", values=name
+        )
+        self.index_dates = matrix.index.values
+        self.index_codes = matrix.columns.values
+        return matrix

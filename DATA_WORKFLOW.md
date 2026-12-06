@@ -26,7 +26,7 @@
    - 若权限缺失，停止并在 `requests/res_*.md` 说明缺哪个权限项。
 3. **有界下载验证**：先用优矿 SDK 做**小样本**下载（例如 5 个 ticker、1 个交易周），确认字段名、单位、返回结构，再决定是否全量。不要一上来就拉全市场全历史。
 4. **对齐现有网格**：本地所有因子矩阵必须与 `data/market_getMktEqud.parquet` 的 `(date, code)` 网格对齐：
-   - 日期范围 `2020-01-01` 至 `2025-12-31`；
+   - 日期范围 `2019-11-01` 至 `2023-12-29`（1013 个真实交易日）；
    - 股票代码集合一致；
    - 长表 `(date, code)` 唯一、无重复。
    - 对齐方式：按 `(date, code)` merge/reindex，**不要**按行号硬拼。
@@ -74,3 +74,21 @@ C:/Users/86189/anaconda3/envs/quantStrategy/python.exe
   ```
 - 落盘前统一列名：`openPrice→open, highestPrice→high, lowestPrice→low, closePrice→close, turnoverVol→volume, turnoverRate→turnover`，再加 `date=tradeDate`、`code=ticker`。
 - 必须校验：`(date, code)` 唯一、`close/open/high/low/volume/turnover` 非空覆盖率、日期范围与股票数，并写进 `res_*.md`。
+
+### 4.2 指数行情（回测基准）下载配方（已实测）
+
+- 接口：`market/getMktIdxd`，SDK 函数 `MktIdxdGet(ticker, beginDate, endDate, field, pandas)`。
+- **指数 ticker 是 6 位纯数字**（不带 `.XSHG` 后缀），如 `000300`；带后缀会返回 0 行。
+- `beginDate/endDate` 对指数可用（`YYYY-MM-DD` 或 `YYYYMMDD` 均可），单次可拉全区间。
+  ```python
+  f = ['ticker','tradeDate','openIndex','highestIndex','lowestIndex','closeIndex',
+       'preCloseIndex','turnoverVol','turnoverValue','CHGPct']
+  INDICES = ['000300','000905','000852','000985','000001','000016','399006','399001']
+  parts = [uqer.DataAPI.MktIdxdGet(ticker=c, beginDate='2019-11-01',
+                                   endDate='2023-12-29', field=f, pandas='1')
+           for c in INDICES]
+  df = pd.concat(parts, ignore_index=True)
+  ```
+- 落盘列名：`tradeDate→date, ticker→code, openIndex→open, highestIndex→high, lowestIndex→low, closeIndex→close, preCloseIndex→pre_close, turnoverVol→volume, turnoverValue→turnover_value, CHGPct→pct_chg`。
+- 落盘为 `data/market_getMktIdxd.parquet`，并在 `BaseData` 中由 `get_index_data(name)` 读取（返回 DataFrame，不覆盖个股 `dates/codes`）。
+- 校验：8 个指数各 1013 行、`(date, code)` 唯一、无空值。
