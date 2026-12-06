@@ -83,10 +83,14 @@ C:/Users/86189/anaconda3/envs/quantStrategy/python.exe run.pyc config_<因子名
 > tail -n 60 run_<因子名>.log
 > ```
 
-分组回测（不出图）：
+分组回测：
 ```bash
 C:/Users/86189/anaconda3/envs/quantStrategy/python.exe backtest.pyc --<因子名> --no-plot
 ```
+
+> 运行后终端会列出 `G1..G10` 的年化 / Sharpe / 超额，**输入组号**回测该组（只画所选组，不画多空；加 `--no-plot` 只看指标不出图）。
+> 非交互运行（没有输入）默认选择最高组 `G10`。
+> 默认基准 `000300`（沪深300），可用 `--benchmark 000905` 换基准、`--no-benchmark` 关闭。
 
 > 命名必须到处一致：`pv/<因子名>.py`、`config_<因子名>.xml`、`alpha/<因子名>.h5`、`--<因子名>`。
 
@@ -100,8 +104,9 @@ C:/Users/86189/anaconda3/envs/quantStrategy/python.exe backtest.pyc --<因子名
 - 清洗后的因子保存为 `alpha/<因子名>.h5`。
 
 `backtest.pyc` 会打印：
-- 分组回测（net）汇总表。
-- 多空指标。
+- 所选组的回测指标（年化、波动、Sharpe、最大回撤、换手等）。
+- 相对基准的超额指标（年化超额、跟踪误差、信息比率、beta、alpha）。
+- 基准自身的年化/波动/最大回撤/Sharpe。
 
 ## 6. 禁止事项
 
