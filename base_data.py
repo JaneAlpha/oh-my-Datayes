@@ -36,7 +36,9 @@ class BaseData:
 
     def get_daily_data(self, name):
         # 接口 market / 数据表 getMktEqud -> data/market_getMktEqud.parquet
-        # 可用字段见 data_interface.md
+        # 真实行情来源：优矿 market/getMktEqud（全部 A 股，XSHG+XSHE），
+        # 日期范围 2019-11-01 ~ 2023-12-31（实际交易日 2019-11-01 ~ 2023-12-29）。
+        # 列：open/high/low/close/volume/turnover/market_value，可用字段见 data_interface.md
         path = os.path.join(
             os.path.dirname(os.path.abspath(__file__)),
             "data",
