@@ -15,7 +15,7 @@
   - `exp/data-maint-01`：数据维护，只有 `base_data.py` 等取数相关文件。
   - `exp/factor-research-01`：因子研究，框架为已编译 `.pyc`（读不到源码），加 `pv/*.py` 因子与 `config_*.xml`。
 - **通信信箱**：`requests/req_*.md`（需求）与 `requests/res_*.md`（回执），被 `.gitignore` 忽略而**跨分支共享**。
-- **运行环境**：`C:/Users/86189/anaconda3/envs/quantStrategy/python.exe`（Python 3.10 + pandas 2.x + uqer 1.3.x）。
+- **运行环境**：Python 3.10 + pandas 2.x + uqer 1.3.x。建议使用 conda 环境 `quantStrategy`：先 `conda activate quantStrategy`，之后统一用 `python`（不要写死解释器绝对路径）。
 - **五条铁律**：
   1. **不整分支 `merge`**，统一用文件级 `git checkout <分支> -- <文件>` 同步。
   2. **改源码后必须重编译 `.pyc`**（因子分支靠 `.pyc` 运行）。
@@ -82,10 +82,11 @@ __pycache__/ *.pyc
 
 ## 2. 环境与运行
 
-- 所有 Python 一律用：`C:/Users/86189/anaconda3/envs/quantStrategy/python.exe`
+- 先激活环境 `conda activate quantStrategy`（或等价的 venv/解释器），之后所有 Python 命令统一写作 `python <脚本>`。
+- **路径一律用相对路径**：所有命令都在项目根目录（本文件所在目录）执行，脚本/配置/数据均用相对路径（如 `config_<名>.xml`、`alpha/<名>.h5`），不写死本机绝对路径，便于跨平台与多人协作。
 - 清洗阶段依赖 uqer（登录、`winsorize`/`neutralize`/`standardize`），基础环境无 uqer 会失败。
 - token 从 `data/.env` 读取（键名含 `token`），**只用于初始化 SDK，禁止 echo/print/写日志**。
-- 大任务用后台跑并重定向日志：`... run.pyc config_<名>.xml > run_<名>.log 2>&1`，再看 `tail`。
+- 大任务用后台跑并重定向日志：`python run.pyc config_<名>.xml > run_<名>.log 2>&1`，再看 `tail`。
 
 ---
 
@@ -179,7 +180,7 @@ __pycache__/ *.pyc
 
 1. 认领 `因子数据接口查询与权限核对.xlsx` / `req_*.md`，逐条复现因子。
 2. 每个因子：`pv/<名>.py`（`Factor` 类）+ `config_<名>.xml`（`factor/module=pv.<名>`）。
-3. 运行：`run.pyc config_<名>.xml > run_<名>.log 2>&1`，确认落盘 `alpha/<名>.h5` 并看日志末尾评价。
+3. 运行：`python run.pyc config_<名>.xml > run_<名>.log 2>&1`，确认落盘 `alpha/<名>.h5` 并看日志末尾评价。
 4. 缺字段：**只写一句话**到 `requests/req_<N>.md`（`需要字段：xxx（口径），用于 xxx 因子。`），然后停，不自造数。
 5. 边界：尽量忠实原始逻辑；因数据可得性做的调整**必须写在该 `.py` 文件头**；注释复杂语法；缺失保持 NaN。
 6. 完成后只提交 `pv/*.py` 与 `config_*.xml`（`alpha/*.h5`、`*.log` 被忽略）。
@@ -210,10 +211,10 @@ git switch exp/factor-research-01
 git checkout main -- base_data.py data_interface.md FACTOR_WORKFLOW.md
 
 # 重新编译（让 .pyc 与最新源码一致）
-C:/Users/86189/anaconda3/envs/quantStrategy/python.exe -m py_compile base_data.py
+python -m py_compile base_data.py
 
 # 用 .pyc 替换源码，保持“能运行但读不到源码”
-cp __pycache__/base_data.cpython-310.pyc base_data.pyc
+cp __pycache__/base_data.cpython-*.pyc base_data.pyc   # 文件名随 Python 版本（如 cpython-310）
 git rm -f base_data.py
 git add -f base_data.pyc
 git add data_interface.md FACTOR_WORKFLOW.md
@@ -265,16 +266,17 @@ git ls-files | grep -E 'pyc|md'
 ## 9. 命令速查
 
 ```bash
-# —— 运行因子评价 + 落盘 ——（因子分支用 run.pyc；main 用 run.py）
-C:/Users/86189/anaconda3/envs/quantStrategy/python.exe run.pyc  config_<名>.xml > run_<名>.log 2>&1
-C:/Users/86189/anaconda3/envs/quantStrategy/python.exe run.py   config_<名>.xml
+# —— 运行因子评价 + 落盘 ——（因子分支框架为 .pyc，main 为源码 .py）
+python run.pyc config_<名>.xml > run_<名>.log 2>&1     # 因子分支 exp/factor-research-01
+python run.py  config_<名>.xml                          # main
 
-# —— 分组回测（交互选组，默认基准 000300）——
-C:/Users/86189/anaconda3/envs/quantStrategy/python.exe backtest.pyc --<名> [--no-plot] [--benchmark 000905] [--no-benchmark]
+# —— 分组回测（交互选组，默认基准 000300）——（因子分支用 backtest.pyc，main 用 backtest.py）
+python backtest.pyc --<名> [--no-plot] [--benchmark 000905] [--no-benchmark]
+python backtest.py  --<名> [--no-plot]                  # main
 
 # —— 重编译 .pyc ——
-C:/Users/86189/anaconda3/envs/quantStrategy/python.exe -m py_compile base_data.py
-cp __pycache__/base_data.cpython-310.pyc base_data.pyc
+python -m py_compile base_data.py
+cp __pycache__/base_data.cpython-*.pyc base_data.pyc   # 文件名随 Python 版本（如 cpython-310）
 
 # —— 分支与同步 ——
 git branch --show-current
@@ -308,7 +310,7 @@ git commit -m "type(scope): message"
 ## 11. 快速上手（新会话第一件事）
 
 ```bash
-cd "d:/研二/alpha"
+# 在项目根目录（本文件 AGENTS.md 所在目录）打开终端后执行
 git branch --show-current          # 先确认在哪个分支
 git status -sb                     # 确认干净
 git log --oneline -5               # 看最近提交
